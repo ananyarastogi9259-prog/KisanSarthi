@@ -11,6 +11,21 @@ import supabase, { getServiceClient, isServiceRoleConfigured } from '../config/s
 
 const router = express.Router()
 
+const isNetworkOrPausedError = (msg = '') => {
+  const lower = String(msg).toLowerCase()
+  return (
+    lower.includes('fetch failed') ||
+    lower.includes('enotfound') ||
+    lower.includes('etimedout') ||
+    lower.includes('econnrefused') ||
+    lower.includes('getaddrinfo') ||
+    lower.includes('network')
+  )
+}
+
+const DB_UNREACHABLE_MESSAGE =
+  'Authentication database is temporarily paused or unreachable. Please restore the Supabase project in your Supabase Dashboard and try again.'
+
 /**
  * POST /api/auth/register
  * Registers a new farmer account and automatically marks the email
@@ -67,6 +82,13 @@ router.post('/register', async (req, res) => {
       })
 
       if (createError) {
+        if (isNetworkOrPausedError(createError.message)) {
+          return res.status(503).json({
+            success: false,
+            message: DB_UNREACHABLE_MESSAGE,
+          })
+        }
+
         let friendlyMessage = createError.message || 'Failed to register account.'
         if (
           friendlyMessage.includes('abcdefghijklmnopqrstuvwxyz') ||
@@ -114,31 +136,23 @@ router.post('/register', async (req, res) => {
         userId = createData?.user?.id
       }
 
-      // Ensure profile record exists in `profiles`
-      try {
-        await serviceClient.from('profiles').upsert(
+      // Ensure profile and farmer_profiles records exist in parallel to minimize latency
+      await Promise.allSettled([
+        serviceClient.from('profiles').upsert(
           {
             id: userId,
             full_name: cleanName,
             role: 'farmer',
           },
           { onConflict: 'id' }
-        )
-      } catch (e) {
-        console.warn('Profile upsert notice:', e.message)
-      }
-
-      // Ensure base farmer_profiles record exists
-      try {
-        await serviceClient.from('farmer_profiles').upsert(
+        ),
+        serviceClient.from('farmer_profiles').upsert(
           {
             id: userId,
           },
           { onConflict: 'id', ignoreDuplicates: true }
-        )
-      } catch (e) {
-        console.warn('Farmer profile upsert notice:', e.message)
-      }
+        ),
+      ])
     } else {
       // 2. Resilient Fallback: Standard Supabase client registration (never fails with 500 configuration error)
       const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
@@ -152,6 +166,12 @@ router.post('/register', async (req, res) => {
       })
 
       if (signUpError) {
+        if (isNetworkOrPausedError(signUpError.message)) {
+          return res.status(503).json({
+            success: false,
+            message: DB_UNREACHABLE_MESSAGE,
+          })
+        }
         let friendlyMessage = signUpError.message || 'Failed to register account.'
         const lowerMsg = (signUpError.message || '').toLowerCase()
         if (lowerMsg.includes('already registered') || lowerMsg.includes('user already exists')) {

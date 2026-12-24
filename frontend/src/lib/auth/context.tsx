@@ -69,6 +69,44 @@ function mapSupabaseUser(user: SupabaseUser | null): AuthUser | null {
   };
 }
 
+function resolveBackendApiUrl(): string {
+  const rawUrl =
+    (import.meta.env.VITE_API_URL as string | undefined) ||
+    "https://kisan-sarthi-ananyarastogi9259-progs-projects.vercel.app/api";
+  return rawUrl
+    .replace(/kisan-sarthi-[a-z0-9]+-ananyarastogi/i, "kisan-sarthi-ananyarastogi")
+    .replace(/\/+$/, "");
+}
+
+function isNetworkOrPausedMsg(msg: string): boolean {
+  const lower = (msg || "").toLowerCase();
+  return (
+    lower.includes("fetch failed") ||
+    lower.includes("failed to fetch") ||
+    lower.includes("networkerror") ||
+    lower.includes("enotfound") ||
+    lower.includes("timed out") ||
+    lower.includes("aborted")
+  );
+}
+
+const DB_UNREACHABLE_UI_MSG =
+  "Unable to reach the authentication database. If using Supabase Free Tier, the project may be paused due to inactivity — please resume it in your Supabase Dashboard and try again.";
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 8000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
@@ -122,8 +160,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const msg = (error?.message || "").toLowerCase();
         const errCode = (error as { code?: string })?.code || "";
         if (errCode === "email_not_confirmed" || msg.includes("email not confirmed")) {
-          const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
-          await fetch(`${apiUrl}/auth/confirm`, {
+          const apiUrl = resolveBackendApiUrl();
+          await fetchWithTimeout(`${apiUrl}/auth/confirm`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ email: email.trim() }),
@@ -139,6 +177,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         if (error || !data?.user) {
+          if (error && isNetworkOrPausedMsg(error.message || "")) {
+            return { ok: false, code: "network_error", message: DB_UNREACHABLE_UI_MSG };
+          }
           return { ok: false, code: "invalid_credentials" };
         }
 
@@ -155,13 +196,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const register = useCallback(
     async (name: string, email: string, password: string): Promise<AuthActionResult> => {
       try {
-        const rawUrl =
-          (import.meta.env.VITE_API_URL as string | undefined) ||
-          "https://kisan-sarthi-ananyarastogi9259-progs-projects.vercel.app/api";
-        const apiUrl = rawUrl
-          .replace(/kisan-sarthi-[a-z0-9]+-ananyarastogi/i, "kisan-sarthi-ananyarastogi")
-          .replace(/\/+$/, "");
-
+        const apiUrl = resolveBackendApiUrl();
         const cleanEmail = email.trim();
         const cleanName = name.trim();
 
@@ -170,7 +205,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         let serverErrorMsg = "";
         let statusCode = 0;
         try {
-          const res = await fetch(`${apiUrl}/auth/register`, {
+          const res = await fetchWithTimeout(`${apiUrl}/auth/register`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ name: cleanName, email: cleanEmail, password }),
@@ -187,13 +222,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         // Only surface user-facing validation errors (like invalid password or name)
-        // If it was a backend server configuration error (e.g. 500 or service role), fall back to direct Supabase signup
+        // If it was a backend server configuration or network error, fall back to direct Supabase signup
         const isServerConfigError =
           statusCode >= 500 ||
           serverErrorMsg.toLowerCase().includes("service role") ||
           serverErrorMsg.toLowerCase().includes("not configured") ||
           serverErrorMsg.toLowerCase().includes("supabase client") ||
-          serverErrorMsg.toLowerCase().includes("internal server error");
+          serverErrorMsg.toLowerCase().includes("internal server error") ||
+          isNetworkOrPausedMsg(serverErrorMsg);
 
         if (!backendSucceeded && serverErrorMsg && !isServerConfigError) {
           return { ok: false, code: "invalid_input", message: serverErrorMsg };
@@ -208,6 +244,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           });
           if (signUpError) {
             const msg = (signUpError.message || "").toLowerCase();
+            if (isNetworkOrPausedMsg(msg)) {
+              return { ok: false, code: "network_error", message: DB_UNREACHABLE_UI_MSG };
+            }
             if (msg.includes("already registered") || msg.includes("user already exists")) {
               return { ok: false, code: "email_taken", message: "This email address is already registered. Please log in." };
             }
@@ -217,19 +256,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         // 2. Sign in to obtain active Supabase JWT session
         let signInData: Awaited<ReturnType<typeof supabase.auth.signInWithPassword>>["data"] = { user: null, session: null };
-        let signInError: Awaited<ReturnType<typeof supabase.auth.signInWithPassword>>["error"] = null;
         {
           const res1 = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
           signInData = res1.data;
-          signInError = res1.error;
         }
 
         // If sign-in failed right after backend confirmed the account, retry once after a short delay
         if (backendSucceeded && (!signInData?.user || !signInData?.session)) {
-          await new Promise((r) => setTimeout(r, 1200));
+          await new Promise((r) => setTimeout(r, 400));
           const res2 = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
           signInData = res2.data;
-          signInError = res2.error;
         }
 
         if (signInData?.user && signInData?.session) {

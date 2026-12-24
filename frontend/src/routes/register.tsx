@@ -44,6 +44,12 @@ function cleanErrorMessage(msg: string): string {
   ) {
     return "Registration is being processed. Please try logging in or click Register again.";
   }
+  if (
+    msg.toLowerCase().includes("fetch failed") ||
+    msg.toLowerCase().includes("failed to fetch")
+  ) {
+    return "Unable to reach the authentication database. Please check if the Supabase project is active (unpaused) and try again.";
+  }
   return msg;
 }
 

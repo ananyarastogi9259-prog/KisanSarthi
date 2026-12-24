@@ -145,10 +145,14 @@ async function request<T = unknown>(
     }
   }
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 12000);
+
   try {
     const fetchInit: RequestInit = {
       ...fetchOptions,
       headers,
+      signal: fetchOptions.signal || controller.signal,
     };
     if (finalBody !== undefined) {
       fetchInit.body = finalBody;
@@ -195,8 +199,15 @@ async function request<T = unknown>(
     if (err instanceof ApiClientError) {
       throw err;
     }
-    const message = err instanceof Error ? err.message : 'Network request failed';
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    const message = isAbort
+      ? 'Request timed out. Please check your connection and try again.'
+      : err instanceof Error
+        ? err.message
+        : 'Network request failed';
     throw new ApiClientError(message, 0, null);
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 

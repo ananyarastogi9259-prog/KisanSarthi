@@ -13,6 +13,7 @@
 import './config/env.js'
 import express from 'express'
 import cors from 'cors'
+import supabase from './config/supabase.js'
 import authMiddleware from './middleware/authMiddleware.js'
 import farmerRoutes from './routes/farmerRoutes.js'
 import landRecordRoutes from './routes/landRecordRoutes.js'
@@ -80,7 +81,7 @@ app.use(express.urlencoded({ extended: true, limit: '10kb' }))
 //   b) The required Supabase environment variables are present
 //
 // Open http://localhost:5000/api/health in your browser to test.
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
   // Check whether the Supabase environment variables have been
   // filled in with real values, or are still placeholders.
   const supabaseUrl = process.env.SUPABASE_URL
@@ -98,6 +99,16 @@ app.get('/api/health', (req, res) => {
     supabaseKey !== 'your_supabase_publishable_key'
   )
 
+  let dbStatus = 'not_checked'
+  if (req.query.keepalive === 'true' && supabase) {
+    try {
+      const { error } = await supabase.from('schemes').select('id', { count: 'exact', head: true })
+      dbStatus = error ? `error: ${error.message}` : 'active'
+    } catch (e) {
+      dbStatus = `unreachable: ${e.message}`
+    }
+  }
+
   res.status(200).json({
     success: true,
     message: 'KisanSarthi API is running',
@@ -105,6 +116,7 @@ app.get('/api/health', (req, res) => {
     supabase: {
       url_configured: isUrlConfigured,
       key_configured: isKeyConfigured,
+      db_status: dbStatus,
       status:
         isUrlConfigured && isKeyConfigured
           ? 'ready'
