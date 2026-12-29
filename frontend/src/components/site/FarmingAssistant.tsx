@@ -37,7 +37,7 @@ import {
   writeStoredVoicePreference,
   type VoicePreferenceMode,
 } from "@/lib/ai/speech";
-import logo from "@/assets/kisan-assistant.png";
+import logo from "@/assets/kisan-assistant.webp";
 
 const textOf = (m: UIMessage) => m.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
 

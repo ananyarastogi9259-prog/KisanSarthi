@@ -560,7 +560,7 @@ html[data-a11y-reduce-motion="true"] *::after {
 
 /* Homepage Hero Full-Section Background */
 .ks-hero-bg {
-  background-image: url("/assets/aistudio/image_dd86373a.png");
+  background-image: url("/assets/aistudio/hero.webp");
   background-size: cover;
   background-position: center 22%;
   background-repeat: no-repeat;

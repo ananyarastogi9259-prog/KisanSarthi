@@ -202,18 +202,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         // 1. Register & auto-confirm via backend API (bypasses Supabase email rate limits)
         let backendSucceeded = false;
+        let backendSession: { access_token: string; refresh_token: string } | null = null;
         let serverErrorMsg = "";
         let statusCode = 0;
         try {
-          const res = await fetchWithTimeout(`${apiUrl}/auth/register`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name: cleanName, email: cleanEmail, password }),
-          });
+          const res = await fetchWithTimeout(
+            `${apiUrl}/auth/register`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ name: cleanName, email: cleanEmail, password }),
+            },
+            15000
+          );
           statusCode = res.status;
           const json = await res.json().catch(() => null);
           if (res.ok && json?.success) {
             backendSucceeded = true;
+            if (json?.data?.session?.access_token && json?.data?.session?.refresh_token) {
+              backendSession = json.data.session;
+            }
           } else if (json?.message) {
             serverErrorMsg = json.message;
           }
@@ -254,9 +262,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         }
 
-        // 2. Sign in to obtain active Supabase JWT session
+        // 2. Apply backend-returned session immediately (avoids extra sign-in roundtrip) or sign in
         let signInData: Awaited<ReturnType<typeof supabase.auth.signInWithPassword>>["data"] = { user: null, session: null };
-        {
+        if (backendSession) {
+          const setRes = await supabase.auth.setSession(backendSession);
+          signInData = setRes.data;
+        }
+        if (!signInData?.user || !signInData?.session) {
           const res1 = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
           signInData = res1.data;
         }

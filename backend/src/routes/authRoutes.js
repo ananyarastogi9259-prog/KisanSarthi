@@ -136,8 +136,9 @@ router.post('/register', async (req, res) => {
         userId = createData?.user?.id
       }
 
-      // Ensure profile and farmer_profiles records exist in parallel to minimize latency
-      await Promise.allSettled([
+      // Ensure profile/farmer_profiles exist AND obtain session token in parallel to eliminate extra client roundtrip
+      let sessionTokens = null
+      const [, , signInResult] = await Promise.allSettled([
         serviceClient.from('profiles').upsert(
           {
             id: userId,
@@ -152,7 +153,28 @@ router.post('/register', async (req, res) => {
           },
           { onConflict: 'id', ignoreDuplicates: true }
         ),
+        supabase
+          ? supabase.auth.signInWithPassword({ email: cleanEmail, password })
+          : Promise.resolve({ data: null }),
       ])
+
+      if (signInResult.status === 'fulfilled' && signInResult.value?.data?.session) {
+        const s = signInResult.value.data.session
+        sessionTokens = {
+          access_token: s.access_token,
+          refresh_token: s.refresh_token,
+        }
+      }
+
+      return res.status(201).json({
+        success: true,
+        message: 'Farmer account registered successfully.',
+        data: {
+          userId,
+          email: cleanEmail,
+          session: sessionTokens,
+        },
+      })
     } else {
       // 2. Resilient Fallback: Standard Supabase client registration (never fails with 500 configuration error)
       const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
