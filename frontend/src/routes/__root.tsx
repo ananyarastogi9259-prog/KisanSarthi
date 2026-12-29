@@ -8,17 +8,22 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { Header, Footer } from "../components/site/Layout";
-import { FarmingAssistant } from "../components/site/FarmingAssistant";
 import { AccessibilityControl } from "../components/site/AccessibilityPanel";
 import { ReadingRuler } from "../components/site/ReadingRuler";
 import { AccessibilityProvider } from "../lib/accessibility";
 import { AuthProvider } from "../lib/auth/context";
 import { LanguageProvider, useLanguage } from "../lib/i18n";
+
+const FarmingAssistant = lazy(() =>
+  import("../components/site/FarmingAssistant").then((m) => ({
+    default: m.FarmingAssistant,
+  }))
+);
 
 function NotFoundComponent() {
   const { t } = useLanguage();
@@ -153,7 +158,9 @@ function RootComponent() {
               </main>
               <Footer />
               <AccessibilityControl />
-              <FarmingAssistant />
+              <Suspense fallback={null}>
+                <FarmingAssistant />
+              </Suspense>
               <ReadingRuler />
             </div>
           </AccessibilityProvider>

@@ -31,6 +31,7 @@ export const getSchemes = async (req, res, next) => {
       search,
     })
 
+    res.set('Cache-Control', 'private, max-age=60')
     return res.status(200).json({
       success: true,
       count: schemes ? schemes.length : 0,
@@ -101,6 +102,7 @@ export const getSchemeById = async (req, res, next) => {
       })
     }
 
+    res.set('Cache-Control', 'private, max-age=60')
     return res.status(200).json({
       success: true,
       data: scheme,
