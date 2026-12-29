@@ -48,8 +48,28 @@ export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
       const handler = await getServerEntry();
-      const response = await handler.fetch(request, env, ctx);
-      return await normalizeCatastrophicSsrResponse(response);
+      const rawResponse = await handler.fetch(request, env, ctx);
+      const response = await normalizeCatastrophicSsrResponse(rawResponse);
+
+      const url = new URL(request.url);
+      const contentType = response.headers.get("content-type") ?? "";
+      if (
+        request.method === "GET" &&
+        !url.pathname.startsWith("/api") &&
+        response.status === 200 &&
+        contentType.includes("text/html")
+      ) {
+        const headers = new Headers(response.headers);
+        headers.set("Cache-Control", "public, max-age=0, must-revalidate");
+        headers.set("Vercel-CDN-Cache-Control", "public, s-maxage=300, stale-while-revalidate=86400");
+        return new Response(response.body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers,
+        });
+      }
+
+      return response;
     } catch (error) {
       console.error(error);
       return new Response(renderErrorPage(), {
